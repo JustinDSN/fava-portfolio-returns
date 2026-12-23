@@ -3,7 +3,9 @@ import unittest
 
 from fava_portfolio_returns.core.intervals import intervals_heatmap
 from fava_portfolio_returns.metrics.pnl import TotalPNL
+from fava_portfolio_returns.test.test import BEANGROW_CONFIG_CORP
 from fava_portfolio_returns.test.test import load_portfolio_file
+from fava_portfolio_returns.test.test import load_portfolio_str
 
 
 class TestTotalPNL(unittest.TestCase):
@@ -47,3 +49,32 @@ class TestTotalPNL(unittest.TestCase):
             ("2020-11", 0.0),
             ("2020-12", 0.0),
         ]
+
+    def test_foreign_currency(self):
+        p = load_portfolio_str(
+            """
+plugin "beancount.plugins.auto_accounts"
+
+2020-01-01 commodity CORP
+2020-01-01 price EUR 1 USD
+2020-01-01 price CORP 10 EUR
+
+2020-01-01 * "Buy"
+  Assets:CORP    10 CORP {10 EUR}
+  Assets:Cash  -100 EUR
+
+2020-07-01 price EUR 2 USD
+
+2020-07-01 * "Sell"
+  Assets:CORP   -10 CORP {10 EUR} @ 11 EUR
+  Assets:Cash   110 EUR
+  Income:PnL
+
+2020-12-31 price EUR 3 USD
+""",
+            BEANGROW_CONFIG_CORP,
+        )
+        # bought for 100 USD, sold for 220 USD
+        start_date, end_date = datetime.date(2020, 1, 1), datetime.date(2020, 12, 31)
+        assert TotalPNL().single(p, start_date, end_date) == 120
+        assert TotalPNL().series(p, start_date, end_date)[-1][1] == 120
