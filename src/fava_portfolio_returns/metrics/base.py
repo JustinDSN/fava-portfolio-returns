@@ -1,14 +1,17 @@
 import abc
 import datetime
+from typing import Optional
 
 from fava_portfolio_returns._vendor.beangrow.reports import Interval
 from fava_portfolio_returns.core.portfolio import FilteredPortfolio
 
 Series = list[tuple[datetime.date, float]]
+# None: the metric is not available for this date
+OptionalSeries = list[tuple[datetime.date, Optional[float]]]
 
 
 class MetricBase(abc.ABC):
-    def single(self, p: FilteredPortfolio, start_date: datetime.date, end_date: datetime.date) -> float:
+    def single(self, p: FilteredPortfolio, start_date: datetime.date, end_date: datetime.date) -> Optional[float]:
         raise NotImplementedError("single() is not implemented for this metric")
 
     def series(self, p: FilteredPortfolio, start_date: datetime.date, end_date: datetime.date) -> Series:
@@ -18,7 +21,7 @@ class MetricBase(abc.ABC):
         """rebase series to align them at 0; useful when comparing multiple series"""
         raise NotImplementedError("rebase() is not implemented for this metric")
 
-    def intervals(self, p: FilteredPortfolio, intervals: list[Interval]) -> list[tuple[str, float]]:
+    def intervals(self, p: FilteredPortfolio, intervals: list[Interval]) -> list[tuple[str, Optional[float]]]:
         return [
             (interval_name, self.single(p, start_date, end_date)) for interval_name, start_date, end_date in intervals
         ]
@@ -30,7 +33,7 @@ class MetricBase(abc.ABC):
         end_date: datetime.date,
         window_days: int = 365,
         max_points: int = 20,
-    ) -> Series:
+    ) -> OptionalSeries:
         window_delta = datetime.timedelta(days=window_days)
 
         cash_flows = p.cash_flows()
