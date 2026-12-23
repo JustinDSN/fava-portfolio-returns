@@ -194,8 +194,8 @@ export function InvestmentsTable({ groupBy, includeLiquidated, setIncludeLiquida
       headerAlign: "center",
       align: "right",
       minWidth: 80,
-      valueFormatter: (_value, row) => fixedPercentFormatter(row.twr),
-      cellClassName: ({ row }) => (row.twr >= 0 ? "positive" : "negative"),
+      valueFormatter: (_value, row) => (row.twr === null ? NOT_AVAILABLE : fixedPercentFormatter(row.twr)),
+      cellClassName: ({ row }) => (row.twr === null ? "" : row.twr >= 0 ? "positive" : "negative"),
     },
     {
       field: "mdd",
@@ -204,7 +204,7 @@ export function InvestmentsTable({ groupBy, includeLiquidated, setIncludeLiquida
       headerAlign: "center",
       align: "right",
       minWidth: 80,
-      valueFormatter: (_value, row) => fixedPercentFormatter(row.mdd),
+      valueFormatter: (_value, row) => (row.mdd === null ? NOT_AVAILABLE : fixedPercentFormatter(row.mdd)),
     },
   ];
 

@@ -214,7 +214,7 @@ function generateMarkPoints(theme: Theme, serie: NamedSeries, scalingMode: "line
   const maxAmount = Math.max(...absAmounts);
 
   // Create a map for fast date lookup
-  const seriesDataMap = new Map<string, number>();
+  const seriesDataMap = new Map<string, number | null>();
   for (const [dateStr, value] of serie.data) {
     seriesDataMap.set(dateStr, value);
   }

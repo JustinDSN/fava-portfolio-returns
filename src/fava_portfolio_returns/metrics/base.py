@@ -14,10 +14,10 @@ class MetricBase(abc.ABC):
     def single(self, p: FilteredPortfolio, start_date: datetime.date, end_date: datetime.date) -> Optional[float]:
         raise NotImplementedError("single() is not implemented for this metric")
 
-    def series(self, p: FilteredPortfolio, start_date: datetime.date, end_date: datetime.date) -> Series:
+    def series(self, p: FilteredPortfolio, start_date: datetime.date, end_date: datetime.date) -> OptionalSeries:
         raise NotImplementedError("series() is not implemented for this metric")
 
-    def rebase(self, base: float, series: Series) -> Series:
+    def rebase(self, base: Optional[float], series: OptionalSeries) -> OptionalSeries:
         """rebase series to align them at 0; useful when comparing multiple series"""
         raise NotImplementedError("rebase() is not implemented for this metric")
 

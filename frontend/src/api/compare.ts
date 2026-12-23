@@ -3,7 +3,7 @@ import { MetricName } from "../components/MetricSelection";
 import { useFavaFilterSearchParams } from "../routes/__root";
 import { fetchJSON } from "./api";
 import { InvestmentId } from "./config";
-import { Series } from "./metric_values";
+import { OptionalSeries, Series } from "./metric_values";
 
 interface CompareRequest {
   investmentFilter: InvestmentId[];
@@ -14,7 +14,7 @@ interface CompareRequest {
 
 export interface NamedSeries {
   name: string;
-  data: Series;
+  data: OptionalSeries;
   /** amount <0 for buy, >0 for sell */
   cashFlows: Series;
 }

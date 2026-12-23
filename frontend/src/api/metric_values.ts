@@ -5,6 +5,8 @@ import { fetchJSON } from "./api";
 import { InvestmentId } from "./config";
 
 export type Series = [string, number][];
+// the value is null if the metric is not available, e.g. if there is no IRR
+export type OptionalSeries = [string, number | null][];
 
 interface MetricValuesRequest {
   investmentFilter: InvestmentId[];
@@ -14,8 +16,7 @@ interface MetricValuesRequest {
 }
 
 export interface MetricValuesResponse {
-  // the value is null if the metric is not available, e.g. if there is no IRR
-  series: [string, number | null][];
+  series: OptionalSeries;
 }
 
 export function useMetricValues(request: MetricValuesRequest): UseQueryResult<MetricValuesResponse> {

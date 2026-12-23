@@ -9,6 +9,7 @@ from fava_portfolio_returns.core.portfolio import FilteredPortfolio
 from fava_portfolio_returns.core.utils import convert_cash_flows_to_currency
 from fava_portfolio_returns.core.utils import filter_cash_flows_by_date
 from fava_portfolio_returns.core.utils import get_prices
+from fava_portfolio_returns.metrics.base import OptionalSeries
 from fava_portfolio_returns.metrics.base import Series
 from fava_portfolio_returns.metrics.registry import get_metric
 
@@ -18,7 +19,7 @@ logger = logging.getLogger(__name__)
 @dataclass(frozen=True)
 class NamedSeries:
     name: str
-    data: Series
+    data: OptionalSeries
     cashFlows: Series  # pylint: disable=invalid-name
 
 
@@ -74,7 +75,7 @@ def compare_chart(
     for currency in p.portfolio.investments_config.currencies:
         if currency.id in compare_with:
             prices = get_prices(p.pricer, currency.currency, p.target_currency)
-            prices_filtered = [(date, float(value)) for date, value in prices if date <= end_date]
+            prices_filtered: OptionalSeries = [(date, float(value)) for date, value in prices if date <= end_date]
             price_series.append(
                 NamedSeries(name=f"{currency.name} ({currency.currency})", data=prices_filtered, cashFlows=[])
             )
@@ -96,7 +97,11 @@ def compare_chart(
     for serie in price_series:
         truncated_series = truncate_series(serie.data, common_date)
         first_price = truncated_series[0][1]
-        rebased_series = [(date, value / first_price - 1.0) for date, value in truncated_series]
+        rebased_series = [
+            # there is no return if the first price is zero
+            (date, value / first_price - 1.0 if value is not None and first_price else None)
+            for date, value in truncated_series
+        ]
         series.append(NamedSeries(name=serie.name, data=rebased_series, cashFlows=[]))
     return series
 
@@ -110,7 +115,7 @@ def truncate_cash_flows(cash_flows: Series, start_date: datetime.date):
     return result
 
 
-def truncate_series(series: Series, start_date: datetime.date) -> Series:
+def truncate_series(series: OptionalSeries, start_date: datetime.date) -> OptionalSeries:
     """Truncate series, start with the latest value on or before start_date"""
     first_value = [value for date, value in series if date <= start_date][-1]
     return [(start_date, first_value), *((date, value) for date, value in series if date > start_date)]

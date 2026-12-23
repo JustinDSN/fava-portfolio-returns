@@ -2,9 +2,11 @@ import datetime
 import itertools
 import math
 import statistics
+from typing import Optional
 
 from fava_portfolio_returns.core.portfolio import FilteredPortfolio
 from fava_portfolio_returns.metrics.base import MetricBase
+from fava_portfolio_returns.metrics.twr import is_available
 from fava_portfolio_returns.metrics.twr import subperiod_returns
 
 
@@ -15,8 +17,10 @@ class Volatility(MetricBase):
     Annualized volatility, based on TWR period returns.
     """
 
-    def single(self, p: FilteredPortfolio, start_date: datetime.date, end_date: datetime.date) -> float:
+    def single(self, p: FilteredPortfolio, start_date: datetime.date, end_date: datetime.date) -> Optional[float]:
         periods = list(subperiod_returns(p, start_date, end_date))
+        if not is_available(factor for _, factor in periods):
+            return None
         intervals = [
             ((date - prev_date).days, growth_factor - 1.0)
             for (prev_date, _), (date, growth_factor) in itertools.pairwise(periods)

@@ -1,7 +1,11 @@
 import datetime
 import unittest
 
+from fava_portfolio_returns.api.compare import compare_chart
+from fava_portfolio_returns.metrics.mdd import MDD
 from fava_portfolio_returns.metrics.twr import TWR
+from fava_portfolio_returns.metrics.volatility import Volatility
+from fava_portfolio_returns.test.test import BEANGROW_CONFIG_CORP
 from fava_portfolio_returns.test.test import BEANGROW_CONFIG_CORP_CASH_FLOWS
 from fava_portfolio_returns.test.test import BEANGROW_CONFIG_CORPAB
 from fava_portfolio_returns.test.test import approx2
@@ -151,3 +155,50 @@ plugin "beancount.plugins.implicit_prices"
             # CURRENCY_BASE
             (datetime.date(2020, 3, 20), -0.25),
         ]
+
+    def test_not_available(self):
+        """a large purchase loses more on its first day than what was held before"""
+        ledger = """
+plugin "beancount.plugins.auto_accounts"
+
+2020-01-01 commodity CORP
+
+2020-01-01 * "Buy"
+  Assets:CORP     1 CORP {10 USD}
+  Assets:Cash   -10 USD
+
+2020-01-01 price CORP 10 USD
+2020-06-01 price CORP 12 USD
+
+2020-07-01 * "Buy"
+  Assets:CORP   100 CORP {12 USD}
+  Assets:Cash -1200 USD
+
+2020-07-01 price CORP 11 USD
+2021-07-01 price CORP 22 USD
+"""
+        p = load_portfolio_str(ledger, BEANGROW_CONFIG_CORP)
+        start, end = datetime.date(2020, 1, 1), datetime.date(2020, 12, 31)
+        assert TWR().single(p, start, end) is None
+        assert Volatility().single(p, start, end) is None
+        assert MDD().single(p, start, end) is None
+        assert TWR().series(p, start, datetime.date(2021, 12, 31)) == [
+            (datetime.date(2020, 1, 1), 0.0),
+            (datetime.date(2020, 6, 1), approx2(0.2)),
+            (datetime.date(2020, 7, 1), None),
+            (datetime.date(2021, 7, 1), None),
+        ]
+        assert MDD().series(p, start, end) == [
+            (datetime.date(2020, 1, 1), 0.0),
+            (datetime.date(2020, 6, 1), 0.0),
+            (datetime.date(2020, 7, 1), None),
+        ]
+        series = compare_chart(p, start, end, "twr", ["c_CORP"])
+        assert [[value for _, value in serie.data] for serie in series] == [
+            [0.0, approx2(0.2), None],
+            [0.0, approx2(0.2), approx2(0.1)],
+        ]
+        # the next year is not affected
+        start, end = datetime.date(2021, 1, 1), datetime.date(2021, 12, 31)
+        assert TWR().single(p, start, end) == 1.0
+        assert MDD().single(p, start, end) == 0.0

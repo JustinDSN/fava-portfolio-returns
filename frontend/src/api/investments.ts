@@ -20,8 +20,8 @@ export interface Investment {
   unrealizedPnl: number;
   irr: number | null;
   mdm: number;
-  twr: number;
-  mdd: number;
+  twr: number | null;
+  mdd: number | null;
 }
 
 export interface InvestmentsResponse {
