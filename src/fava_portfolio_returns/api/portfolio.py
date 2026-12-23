@@ -67,18 +67,19 @@ def portfolio_values(
     currency_pairs: set[tuple[str, str]] = set()
     for transaction in transactions:
         for posting in transaction.postings:
-            if (
-                posting.meta
-                and posting.meta["category"] is Cat.ASSET
-                and posting.cost
-                and posting.units
-                and posting.cost.currency
-            ):
+            if not (posting.meta and posting.meta["category"] is Cat.ASSET and posting.units):
+                continue
+            if posting.cost and posting.cost.currency:
                 # ex. (CORP, USD)
                 currency_pairs.add((posting.units.currency, posting.cost.currency))
                 # also add data points for indirect conversion to target currency
                 if posting.cost.currency != p.target_currency:
                     currency_pairs.add((posting.cost.currency, p.target_currency))
+            elif posting.price:
+                # units held without cost are valued by any price there is
+                commodity, currency = posting.units.currency, posting.price.currency
+                pairs = {(commodity, currency), (currency, p.target_currency), (commodity, p.target_currency)}
+                currency_pairs |= {pair for pair in pairs if pair in p.pricer.price_map}
 
     def first(x):
         return x[0]

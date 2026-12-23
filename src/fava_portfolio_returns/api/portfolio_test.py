@@ -230,3 +230,49 @@ plugin "beancount.plugins.implicit_prices"
             PortfolioValue(date=datetime.date(2020, 2, 1), market=D(500), cost=D(400), cash=D(400)),
             PortfolioValue(date=datetime.date(2020, 11, 1), market=D(700), cost=D(400), cash=D(400)),
         ]
+
+    def test_portfolio_values_units_without_cost(self):
+        p = load_portfolio_str(
+            """
+plugin "beancount.plugins.auto_accounts"
+plugin "beancount.plugins.implicit_prices"
+
+2020-01-01 commodity CORP
+
+2020-01-01 * "Buy 100 CORP @ 1 USD"
+  Assets:Cash                           -100.00 USD
+  Assets:CORP                               100 CORP @ 1 USD
+
+2020-11-01 price CORP 3 USD
+            """,
+            BEANGROW_CONFIG_CORP,
+        )
+        values = portfolio_values(p, datetime.date(2020, 1, 1), datetime.date(2021, 1, 1))
+        assert [(value.date, value.market) for value in values] == [
+            (datetime.date(2020, 1, 1), D(100)),
+            (datetime.date(2020, 11, 1), D(300)),
+        ]
+
+    def test_series_units_without_cost_in_other_currency(self):
+        """there is no price for CORP in EUR, only the exchange rate and the price in USD"""
+        p = load_portfolio_str(
+            """
+plugin "beancount.plugins.auto_accounts"
+
+2020-01-01 commodity CORP
+2020-01-01 price CORP 10 USD
+2020-01-01 price EUR 1.1 USD
+
+2020-01-02 * "Buy"
+  Assets:CORP    10 CORP @ 9 EUR
+  Assets:Cash   -90 EUR
+
+2020-12-31 price CORP 12 USD
+""",
+            BEANGROW_CONFIG_CORP,
+        )
+        values = portfolio_values(p, datetime.date(2020, 1, 1), datetime.date(2020, 12, 31))
+        assert [(value.date, value.market, value.cash) for value in values] == [
+            (datetime.date(2020, 1, 2), 100, 99),
+            (datetime.date(2020, 12, 31), 120, 99),
+        ]
