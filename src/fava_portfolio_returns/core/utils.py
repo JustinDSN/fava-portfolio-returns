@@ -8,6 +8,7 @@ from beancount.core.inventory import Inventory
 from beancount.core.number import ZERO
 
 from fava_portfolio_returns._vendor.beangrow.investments import CashFlow
+from fava_portfolio_returns.core.intervals import ONE_DAY
 from fava_portfolio_returns.core.pricer import CurrencyConversionException
 from fava_portfolio_returns.core.pricer import Pricer
 
@@ -38,7 +39,9 @@ def inv_to_currency(
 def convert_cash_flows_to_currency(pricer: Pricer, target_currency: str, flows: list[CashFlow]) -> list[CashFlow]:
     target_flows = []
     for flow in flows:
-        target_amt = pricer.convert_amount(flow.amount, target_currency, flow.date)
+        # the opening and closing positions of a time frame are valued at the end of the previous day
+        date = flow.date - ONE_DAY if flow.source in ("open", "close") else flow.date
+        target_amt = pricer.convert_amount(flow.amount, target_currency, date)
         target_flow = flow._replace(amount=target_amt)
         target_flows.append(target_flow)
     return target_flows

@@ -54,7 +54,7 @@ plugin "beancount.plugins.implicit_prices"
   Assets:Cash
 
 2020-12-29 * "Buy 1 CORP"
-  Assets:CORP                                           1 CORP {102 USD}
+  Assets:CORP                                           1 CORP {103 USD}
   Assets:Cash
 
 2020-12-30 * "Buy 1 CORP"
@@ -82,7 +82,7 @@ class ReturnsTest(unittest.TestCase):
         assert cash_flows == [
             # truncate flows before 2020-12-30
             # balance before 2020-12-30: 2 CORP
-            # price on 2020-12-30: 103 USD
+            # price on 2020-12-29: 103 USD
             CashFlow(
                 date=datetime.date(2020, 12, 30),
                 amount=Amount(D(-2 * 103), "USD"),

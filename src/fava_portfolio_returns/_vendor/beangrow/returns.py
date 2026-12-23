@@ -332,7 +332,8 @@ def truncate_cash_flows( # noqa: C901
         # Truncate before the start date.
         balance = compute_balance_at(account_data.transactions, date_start)
         if not balance.is_empty():
-            cost_balance = balance.reduce(pricer.get_value, date_start)
+            # The flows of date_start are not in the balance, so use the price before them.
+            cost_balance = balance.reduce(pricer.get_value, date_start - ONE_DAY)
             cost_position = cost_balance.get_only_position()
             if cost_position:
                 start_flows.append(

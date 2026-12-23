@@ -7,6 +7,7 @@ from typing import Generator
 from beancount.core.number import ZERO
 
 from fava_portfolio_returns.api.portfolio import portfolio_values
+from fava_portfolio_returns.core.intervals import ONE_DAY
 from fava_portfolio_returns.core.portfolio import FilteredPortfolio
 from fava_portfolio_returns.metrics.base import MetricBase
 from fava_portfolio_returns.metrics.base import Series
@@ -23,15 +24,17 @@ class TWR(MetricBase):
     """
 
     def single(self, p: FilteredPortfolio, start_date: datetime.date, end_date: datetime.date) -> float:
-        return math.prod(returns for _date, returns in subperiod_returns(p, start_date, end_date)) - 1.0
+        # start with the value of the day before, to include the returns of the first day
+        return math.prod(returns for _date, returns in subperiod_returns(p, start_date - ONE_DAY, end_date)) - 1.0
 
     def series(self, p: FilteredPortfolio, start_date: datetime.date, end_date: datetime.date) -> Series:
         twr = 1.0
-        twrs: Series = []
-        for date, growth_factor in subperiod_returns(p, start_date, end_date):
+        twrs: dict[datetime.date, float] = {}
+        for date, growth_factor in subperiod_returns(p, start_date - ONE_DAY, end_date):
             twr *= growth_factor
-            twrs.append((date, twr - 1.0))
-        return twrs
+            # show the value of the day before at the start date, unless there is one for this day
+            twrs[max(date, start_date)] = twr - 1.0
+        return list(twrs.items())
 
     def rebase(self, base: float, series: Series) -> Series:
         # TWR compounds returns

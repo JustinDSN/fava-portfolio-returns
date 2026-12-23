@@ -1,10 +1,10 @@
 import datetime
-import itertools
 import logging
 from collections import defaultdict
 from dataclasses import dataclass
 from decimal import Decimal
 
+from fava_portfolio_returns.core.intervals import ONE_DAY
 from fava_portfolio_returns.core.portfolio import FilteredPortfolio
 from fava_portfolio_returns.core.utils import convert_cash_flows_to_currency
 from fava_portfolio_returns.core.utils import filter_cash_flows_by_date
@@ -40,8 +40,11 @@ def get_series_cash_flows(p: FilteredPortfolio, start_date: datetime.date, end_d
 def compare_chart(
     p: FilteredPortfolio, start_date: datetime.date, end_date: datetime.date, metric_name: str, compare_with: list[str]
 ) -> list[NamedSeries]:
+    """returns the relative performance of all series, every series starts with 0%"""
     metric = get_metric(metric_name)
-    returns = metric.series(p, start_date, end_date)
+    # start with the value of the day before, to include the returns of the first day
+    first_date = start_date - ONE_DAY
+    returns = metric.series(p, first_date, end_date)
     cash_flows = get_series_cash_flows(p, start_date, end_date)
     returns_series: list[NamedSeries] = [NamedSeries(name="portfolio", data=returns, cashFlows=cash_flows)]
 
@@ -51,7 +54,7 @@ def compare_chart(
             returns_series.append(
                 NamedSeries(
                     name=f"(GRP) {group.name}",
-                    data=metric.series(fp, start_date, end_date),
+                    data=metric.series(fp, first_date, end_date),
                     cashFlows=get_series_cash_flows(fp, start_date, end_date),
                 )
             )
@@ -62,7 +65,7 @@ def compare_chart(
             returns_series.append(
                 NamedSeries(
                     name=f"(ACC) {account.assetAccount}",
-                    data=metric.series(fp, start_date, end_date),
+                    data=metric.series(fp, first_date, end_date),
                     cashFlows=get_series_cash_flows(fp, start_date, end_date),
                 )
             )
@@ -71,19 +74,16 @@ def compare_chart(
     for currency in p.portfolio.investments_config.currencies:
         if currency.id in compare_with:
             prices = get_prices(p.pricer, currency.currency, p.target_currency)
-            prices_filtered = [(date, float(value)) for date, value in prices if start_date <= date <= end_date]
+            prices_filtered = [(date, float(value)) for date, value in prices if date <= end_date]
             price_series.append(
                 NamedSeries(name=f"{currency.name} ({currency.currency})", data=prices_filtered, cashFlows=[])
             )
 
-    # Find first common date of all series, which will be used as the base when rebasing the chart.
-    all_dates = [frozenset(date for date, _ in serie.data) for serie in itertools.chain(returns_series, price_series)]
-    for date in sorted(all_dates[0]):
-        if all(date in dates for dates in all_dates[1:]):
-            common_date = date
-            break
-    else:
+    # The first date for which all series have a value. This will be used as the base when rebasing the chart.
+    all_series = returns_series + price_series
+    if not all(serie.data for serie in all_series):
         raise ValueError("No overlapping start date found for the selected series.")
+    common_date = max(first_date, *(serie.data[0][0] for serie in all_series))
 
     # cut off data before common date and rebase chart (align all series to start with 0% returns)
     series: list[NamedSeries] = []
@@ -111,7 +111,6 @@ def truncate_cash_flows(cash_flows: Series, start_date: datetime.date):
 
 
 def truncate_series(series: Series, start_date: datetime.date) -> Series:
-    for i, (date, _) in enumerate(series):
-        if date == start_date:
-            return series[i:]
-    raise ValueError(f"Date {start_date} not found in series")
+    """Truncate series, start with the latest value on or before start_date"""
+    first_value = [value for date, value in series if date <= start_date][-1]
+    return [(start_date, first_value), *((date, value) for date, value in series if date > start_date)]

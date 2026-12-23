@@ -1,0 +1,36 @@
+diff --git a/src/fava_portfolio_returns/_vendor/beangrow/returns.py b/src/fava_portfolio_returns/_vendor/beangrow/returns.py
+index d8469ba..a1102e3 100644
+--- a/src/fava_portfolio_returns/_vendor/beangrow/returns.py
++++ b/src/fava_portfolio_returns/_vendor/beangrow/returns.py
+@@ -332,7 +332,8 @@ def truncate_cash_flows( # noqa: C901
+         # Truncate before the start date.
+         balance = compute_balance_at(account_data.transactions, date_start)
+         if not balance.is_empty():
+-            cost_balance = balance.reduce(pricer.get_value, date_start)
++            # The flows of date_start are not in the balance, so use the price before them.
++            cost_balance = balance.reduce(pricer.get_value, date_start - ONE_DAY)
+             cost_position = cost_balance.get_only_position()
+             if cost_position:
+                 start_flows.append(
+diff --git a/src/fava_portfolio_returns/_vendor/beangrow/returns_test.py b/src/fava_portfolio_returns/_vendor/beangrow/returns_test.py
+index ac4aa87..5f4328c 100644
+--- a/src/fava_portfolio_returns/_vendor/beangrow/returns_test.py
++++ b/src/fava_portfolio_returns/_vendor/beangrow/returns_test.py
+@@ -54,7 +54,7 @@ plugin "beancount.plugins.implicit_prices"
+   Assets:Cash
+ 
+ 2020-12-29 * "Buy 1 CORP"
+-  Assets:CORP                                           1 CORP {102 USD}
++  Assets:CORP                                           1 CORP {103 USD}
+   Assets:Cash
+ 
+ 2020-12-30 * "Buy 1 CORP"
+@@ -82,7 +82,7 @@ class ReturnsTest(unittest.TestCase):
+         assert cash_flows == [
+             # truncate flows before 2020-12-30
+             # balance before 2020-12-30: 2 CORP
+-            # price on 2020-12-30: 103 USD
++            # price on 2020-12-29: 103 USD
+             CashFlow(
+                 date=datetime.date(2020, 12, 30),
+                 amount=Amount(D(-2 * 103), "USD"),
