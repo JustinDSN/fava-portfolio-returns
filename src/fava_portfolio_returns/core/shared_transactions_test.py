@@ -11,6 +11,7 @@ from fava_portfolio_returns.metrics.irr import IRR
 from fava_portfolio_returns.metrics.pnl import TotalPNL
 from fava_portfolio_returns.test.test import BEANGROW_CONFIG_CORP
 from fava_portfolio_returns.test.test import BEANGROW_CONFIG_CORPAB
+from fava_portfolio_returns.test.test import approx1
 from fava_portfolio_returns.test.test import approx2
 from fava_portfolio_returns.test.test import approx3
 from fava_portfolio_returns.test.test import load_portfolio_str
@@ -508,6 +509,94 @@ class TestSharedTransactions(unittest.TestCase):
         assert self.pnl(ledger, config) == [approx2(0), approx2(80), approx2(80)]
         ledger = ledger.replace("10 CORPA {10 USD}\n\n2020-12", "20 CORPA {5 USD}\n\n2020-12")
         assert self.pnl(ledger, config) == [approx2(0), approx2(260), approx2(260)]
+
+    SEND = """
+2020-01-02 * "Buy"
+  Assets:Old:CORPA    10 CORPA {30 USD}
+  Assets:Old:CORPB    10 CORPB {10 USD}
+  Assets:Cash       -400 USD
+
+2020-07-01 * "Send"
+  Assets:Old:CORPA   -10 CORPA {30 USD}
+  Assets:Old:CORPB   -10 CORPB {10 USD}
+  Assets:Transfer    400 USD
+"""
+    RECEIVE = """
+2020-07-03 * "Receive, with a new cost"
+  Assets:CORPA        10 CORPA {8 USD}
+  Assets:CORPB        10 CORPB {8 USD}
+  Assets:Transfer   -400 USD
+  Equity:Restatement
+"""
+    PRICES = """
+2020-12-31 price CORPA 33 USD
+2020-12-31 price CORPB 12 USD
+"""
+    TRANSFER_CONFIG = BEANGROW_CONFIG_CORPAB.replace("Assets:Cash", "Assets:Transfer")
+
+    def test_received_from_other_account(self):
+        """the receiving broker restates the cost, only the sender's transaction tells what each fund was worth"""
+        ledger = self.SEND + self.RECEIVE + self.PRICES
+        assert self.pnl(ledger, self.TRANSFER_CONFIG) == [approx2(30), approx2(20), approx2(50)]
+        # the units and the amount are rounded
+        rounded = ledger.replace("10 CORPA {8", "9.999 CORPA {8").replace("-400 USD\n  Equity", "-400.01 USD\n  Equity")
+        assert self.pnl(rounded, self.TRANSFER_CONFIG) == [approx1(30), approx1(20), approx1(50)]
+
+    def test_restatement_account(self):
+        """the restatement can be booked to an income account, or to an account which is configured as cash"""
+        ledger = self.SEND + self.RECEIVE.replace("Equity", "Income") + self.PRICES
+        assert self.pnl(ledger, self.TRANSFER_CONFIG) == [approx2(30), approx2(20), approx2(50)]
+        cash = 'cash_accounts: "Assets:Transfer"'
+        config = self.TRANSFER_CONFIG.replace(cash, cash + ' cash_accounts: "Income:Restatement"')
+        # the restated 240 USD are money received, in proportion to the cost of the sender
+        assert self.pnl(ledger, config) == [approx2(30 + 180), approx2(20 + 60), approx2(290)]
+
+    def test_received_with_two_postings(self):
+        receive = self.RECEIVE.replace("-400 USD", "-300 USD\n  Assets:Transfer   -100 USD")
+        ledger = self.SEND + receive + self.PRICES
+        assert self.pnl(ledger, self.TRANSFER_CONFIG) == [approx2(30), approx2(20), approx2(50)]
+
+    def test_buy_with_other_account(self):
+        """a purchase which is partly paid from an account which is not configured is not a transfer"""
+        ledger = BUY_BOTH.replace("-200 USD", "-150 USD\n  Assets:Savings   -50 USD")
+        with self.assertNoLogs("fava_portfolio_returns", "WARNING"):
+            assert self.pnl(ledger) == [approx2(25), approx2(25), approx2(50)]
+
+    def test_received_from_two_accounts(self):
+        """two transfers on one day look the same, only their sum is known"""
+        send_2 = self.SEND.replace("Old", "Older").replace("{30", "{0").replace("{10", "{30").replace("{0", "{10")
+        ledger = self.SEND + send_2 + self.RECEIVE + self.RECEIVE + self.PRICES
+        # the units of each fund cost 400 USD
+        assert self.pnl(ledger, self.TRANSFER_CONFIG) == [approx2(660 - 400), approx2(240 - 400), approx2(100)]
+
+    def test_received_from_unknown_account(self):
+        """without the sender, all that is known is the total"""
+        for send in "", self.SEND.replace("2020-07-01", "2020-05-01"):
+            with self.assertLogs("fava_portfolio_returns.core.shared_transactions", "WARNING") as logs:
+                assert self.pnl(send + self.RECEIVE + self.PRICES, self.TRANSFER_CONFIG)[2] == approx2(50)
+            assert "2020-07-03 'Receive, with a new cost'" in logs.output[0]
+
+    def test_buy_after_sale_of_same_units(self):
+        """the purchase is not a transfer from the sale, although the units and the amount are the same"""
+        ledger = (
+            BUY_BOTH.replace("{10 USD}", "{5 USD}").replace("-200", "-100")
+            + """
+2020-07-01 * "Sell"
+  Assets:CORPA    -10 CORPA {5 USD}
+  Assets:CORPB    -10 CORPB {5 USD}
+  Assets:Cash     200 USD
+  Income:Gains
+
+2020-07-15 * "Buy again"
+  Assets:CORPA     10 CORPA {12 USD}
+  Assets:CORPB     10 CORPB {8 USD}
+  Assets:Cash    -200 USD
+
+2020-12-31 price CORPA 12 USD
+2020-12-31 price CORPB 8 USD
+"""
+        )
+        assert self.pnl(ledger) == [approx2(50), approx2(50), approx2(100)]
 
     def test_split_by_plugin(self):
         """plugins often copy a transaction and only replace its postings, both copies have the same metadata"""

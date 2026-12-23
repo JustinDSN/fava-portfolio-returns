@@ -10,6 +10,7 @@ was really paid or received:
 1. An investment gets what its own postings are worth: the sale price of the units it sold
    (see get_values), the cost of the units it bought, its dividends and its match accounts.
    Units which move from one account to another do so at the booked cost, in one transaction or in two.
+   If the receiving account restates the cost, the units are worth what they cost the sender.
 2. The difference to the cash postings (fees, taxes, rounding) belongs to all of them. It is
    split in proportion to the amounts of step 1.
 
@@ -25,6 +26,8 @@ Known limits, the group is right in all of them:
   fees, or if the transaction also receives other units and more than half of the gain is missing
   (fees). The last case logs a warning.
 * Units which are sent at cost look like a sale if they have a price, and the transaction has other income.
+* If several transactions sent the units of a restated transfer, it is split at the restated cost.
+  This logs a warning.
 * A gain without a sale price is split like a fee.
 * A fee paid by selling units of one investment is split between all of them.
 * If a transaction sells one investment, and also adds the loss of a wash sale to the cost of another one,
@@ -36,15 +39,19 @@ Known limits, the group is right in all of them:
   of the move is not meaningful.
 """
 
+import logging
 from collections import Counter
 from collections import defaultdict
 from collections.abc import Collection
+from collections.abc import Hashable
 from collections.abc import Sequence
 from decimal import Decimal
 from typing import Any
 
+from beancount.core import account_types
 from beancount.core import convert
 from beancount.core.amount import Amount
+from beancount.core.amount import mul
 from beancount.core.data import Directive
 from beancount.core.data import Posting
 from beancount.core.data import Transaction
@@ -62,6 +69,12 @@ from fava_portfolio_returns._vendor.beangrow.investments import produce_cash_flo
 
 # {currency: number}, positive if the investor receives money
 Amounts = dict[str, Decimal]
+
+# a transfer is booked within this number of days at both brokers, and the units and the amount may be rounded
+MAX_TRANSFER_DAYS = 30
+TRANSFER_TOLERANCE = Decimal("0.001")
+
+logger = logging.getLogger(__name__)
 
 
 def split_shared_transactions(
@@ -97,6 +110,7 @@ class TransactionSplitter:
                     self.dividend_owners[account].add(investment.asset_account)
                 for account in investment.match_accounts:
                     self.match_owners[account].add(investment.asset_account)
+        self.sent_costs = self.find_sent_costs([entry for entry in entries if isinstance(entry, Transaction)])
 
     def cash_flows(self, txn: Transaction, account: Account) -> list[CashFlow]:
         """returns the cash flows of a transaction for a single investment"""
@@ -142,13 +156,16 @@ class TransactionSplitter:
     def values(self, txn: Transaction, members: set[Account]) -> list[Amount]:
         """returns what each posting is worth"""
         values = get_values(txn, {p.account for p in txn.postings if self.categories(p, members) == {Cat.INCOME}})
+        sent_costs = self.sent_costs.get(transaction_key(txn), {})
         # Lots which are only replaced by lots with another cost are neither sold nor bought (wash sale).
         lots = [(i, p, p.units) for i, p in enumerate(txn.postings) if p.units and p.cost and p.price is None]
         units: dict[tuple[Account, str], Decimal] = defaultdict(Decimal)
         for _, posting, lot in lots:
             units[(posting.account, lot.currency)] += lot.number or ZERO
         for i, posting, lot in lots:
-            if units[(posting.account, lot.currency)] == ZERO:
+            if lot.currency in sent_costs:
+                values[i] = mul(sent_costs[lot.currency], lot.number or ZERO)
+            elif units[(posting.account, lot.currency)] == ZERO:
                 values[i] = Amount(ZERO, values[i].currency)
         return values
 
@@ -237,6 +254,99 @@ class TransactionSplitter:
             amounts = {pos.units.currency: pos.units.number for pos in balance}
             holdings[account] = self.size(amounts, target_currency, txn)
         return holdings
+
+    def find_sent_costs(self, txns: list[Transaction]) -> dict[Hashable, dict[str, Amount]]:
+        """returns the sender's cost per unit for each transaction which receives units with a restated cost
+
+        Example: units which cost 400 USD are sent, and a transfer account receives 400 USD. The other broker
+        books them at a cost of 160 USD, with 400 USD from the transfer account and 240 USD to an equity account."""
+        senders = [txn for txn in txns if moved_units(txn, -1)]
+        # Transactions which look the same get the average of their senders.
+        costs: dict[Hashable, dict[str, Amounts]] = defaultdict(lambda: defaultdict(dict))
+        received_units: dict[Hashable, Amounts] = defaultdict(dict)
+        for txn in txns:
+            members = self.members(txn)
+            if len(members) < 2 or not moved_units(txn, 1):
+                continue
+            cash: Amounts = {}
+            explained = ZERO
+            is_restated = False
+            for posting in txn.postings:
+                number = convert.get_weight(posting).number or ZERO
+                categories = self.categories(posting, members)
+                if posting.cost or categories == {Cat.EXPENSES}:
+                    explained += number
+                else:
+                    # the account of the restatement can be configured as a cash account
+                    is_income = account_types.is_account_type("Income", posting.account)
+                    is_equity = account_types.is_account_type("Equity", posting.account)
+                    is_restated |= is_equity or (is_income and number > 0)
+                    if Cat.CASH in categories:
+                        cash = add(cash, {posting.account: number})
+            paid = {account: number for account, number in cash.items() if number < 0}
+            if is_close(explained, -sum(paid.values(), ZERO)):
+                # an ordinary purchase
+                continue
+
+            candidates = [sender for sender in senders if is_sender(sender, txn, paid)]
+            if not candidates:
+                # otherwise it can be a purchase which is partly paid from an account which is not configured
+                if is_restated:
+                    logger.warning("%s '%s': found no transaction which sent these units", txn.date, txn.narration)
+                continue
+            sender = min(candidates, key=lambda candidate: abs(candidate.date - txn.date))
+            senders = [other for other in senders if other is not sender]
+            key = transaction_key(txn)
+            received_units[key] = add(received_units[key], moved_units(txn, 1))
+            for posting in sender.postings:
+                if posting.units and posting.cost:
+                    cost = costs[key][posting.units.currency]
+                    costs[key][posting.units.currency] = add(cost, given(convert.get_weight(posting)))
+        return {
+            key: {
+                commodity: Amount(number / received_units[key][commodity], currency)
+                for commodity, amounts in cost.items()
+                for currency, number in amounts.items()
+            }
+            for key, cost in costs.items()
+        }
+
+
+def is_sender(sender: Transaction, receiver: Transaction, cash: Amounts) -> bool:
+    """checks if a transaction sent the units, and the amount on a transfer account ({account: number})"""
+    sent, received_units = moved_units(sender, -1), moved_units(receiver, 1)
+    amounts: Amounts = {}
+    for posting in sender.postings:
+        amounts = add(amounts, {posting.account: convert.get_weight(posting).number or ZERO})
+    lots = {(p.units.currency, p.cost.currency) for p in sender.postings if p.units and p.cost}
+    return (
+        abs((sender.date - receiver.date).days) <= MAX_TRANSFER_DAYS
+        and sent.keys() == received_units.keys()
+        and len(lots) == len(sent)  # one cost currency for each commodity
+        and all(is_close(number, received_units[commodity]) for commodity, number in sent.items())
+        and any(is_close(-amounts.get(account, ZERO), number) for account, number in cash.items())
+    )
+
+
+def is_close(a: Decimal, b: Decimal) -> bool:
+    return abs(a - b) <= TRANSFER_TOLERANCE * abs(b)
+
+
+def transaction_key(txn: Transaction) -> Hashable:
+    """identifies a transaction, beangrow copies it for each investment"""
+    return (txn.date, tuple((p.account, p.units, p.cost, p.price) for p in txn.postings))
+
+
+def moved_units(txn: Transaction, sign: int) -> Amounts:
+    """returns the units sent (sign: -1) or received (sign: 1), if the transaction does nothing else with lots"""
+    units: Amounts = {}
+    for posting in txn.postings:
+        if posting.units and posting.cost:
+            number = sign * (posting.units.number or ZERO)
+            if posting.price is not None or number <= 0:
+                return {}
+            units = add(units, {posting.units.currency: number})
+    return units
 
 
 def add(a: Amounts, b: Amounts, factor: int = 1) -> Amounts:
