@@ -10,9 +10,15 @@ from typing import TypeAlias
 
 from beancount.core import getters
 from beancount.core import prices
+from beancount.core.amount import Amount
 from beancount.core.data import Commodity
 from beancount.core.data import Directive
+from beancount.core.data import Transaction
+from beancount.core.data import entry_sortkey
 from beancount.core.inventory import Inventory
+from beancount.core.number import ONE
+from beancount.core.number import ZERO
+from beancount.core.position import Cost
 from fava.beans.types import BeancountOptions
 from fava.helpers import FavaAPIError
 
@@ -26,6 +32,7 @@ from fava_portfolio_returns._vendor.beangrow.investments import Currency
 from fava_portfolio_returns._vendor.beangrow.investments import extract
 from fava_portfolio_returns.core.pricer import Pricer
 from fava_portfolio_returns.core.shared_transactions import split_shared_transactions
+from fava_portfolio_returns.core.utils import cost_value_of_inv
 from fava_portfolio_returns.core.utils import inv_to_currency
 
 InvestmentId: TypeAlias = str
@@ -195,6 +202,62 @@ class FilteredPortfolio:
                     if posting.meta and posting.meta["category"] is Cat.ASSET:
                         balance.add_position(posting)
         return balance
+
+    def cost_at(self, date: datetime.date) -> Decimal:
+        """
+        returns the cost of the units held at the given date, converted at the exchange rate of the day they were bought
+
+        If lots are replaced by other lots with the same total cost (e.g. a transfer or a stock split), nothing is bought
+        or sold, and the new lots keep the exchange rate. Units without a cost count with their latest value.
+
+        Limits: a switch between two investments at exactly the same cost looks like a transfer, and a split whose total
+        cost changed by rounding looks like a sale. Only the split into realized and unrealized is affected, not the total.
+        """
+        # A transaction is listed in each of its accounts. The copies have different categories, but the same metadata.
+        transactions: dict[tuple[datetime.date, int], tuple[Transaction, Inventory]] = {}
+        for account_data in self.account_data_list:
+            for entry in account_data.transactions:
+                if entry.date > date:
+                    break
+                _, changes = transactions.setdefault((entry.date, id(entry.meta)), (entry, Inventory()))
+                for posting in entry.postings:
+                    if posting.meta and posting.meta["category"] is Cat.ASSET:
+                        changes.add_position(posting)
+
+        lots: dict[tuple[Currency, Cost], tuple[Decimal, Decimal]] = {}  # units and exchange rate
+        without_cost = Inventory()
+        for entry, changes in sorted(transactions.values(), key=lambda x: entry_sortkey(x[0])):
+            bought: list[tuple[Currency, Cost, Decimal]] = []
+            sold_cost: dict[Currency, Decimal] = defaultdict(Decimal)
+            sold_cost_converted: dict[Currency, Decimal] = defaultdict(Decimal)
+            for pos in changes:
+                currency, number = pos.units.currency, pos.units.number
+                if pos.cost is None:
+                    without_cost.add_position(pos)
+                    continue
+                units, rate = lots.get((currency, pos.cost), (ZERO, ZERO))
+                if units * number < 0:
+                    lots[currency, pos.cost] = (units + number, rate)
+                    sold_cost[pos.cost.currency] -= number * pos.cost.number
+                    sold_cost_converted[pos.cost.currency] -= number * pos.cost.number * rate
+                else:
+                    bought.append((currency, pos.cost, number))
+
+            bought_cost: dict[Currency, Decimal] = defaultdict(Decimal)
+            for _, cost, number in bought:
+                bought_cost[cost.currency] += number * cost.number
+            for currency, cost, number in bought:
+                sold = sold_cost[cost.currency]
+                if sold and abs(sold - bought_cost[cost.currency]) <= Decimal("0.005"):
+                    new_rate = sold_cost_converted[cost.currency] / sold
+                else:
+                    one = Amount(ONE, cost.currency)
+                    new_rate = self.pricer.convert_amount(one, self.target_currency, entry.date).number or ZERO
+                units, rate = lots.get((currency, cost), (ZERO, ZERO))
+                lots[currency, cost] = (units + number, (units * rate + number * new_rate) / (units + number))
+
+        cost_value = sum((units * cost.number * rate for (_, cost), (units, rate) in lots.items()), ZERO)
+        return cost_value + cost_value_of_inv(self.pricer, self.target_currency, without_cost)
 
     def cash_at(self, date: datetime.date) -> Decimal:
         """returns the sum of all cash flows until the given date"""

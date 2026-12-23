@@ -21,9 +21,8 @@ logger = logging.getLogger(__name__)
 def group_stats(p: FilteredPortfolio, start_date: datetime.date, end_date: datetime.date):
     # compute unrealized P/L at start_date
     balance_start = p.balance_at(start_date - ONE_DAY)
-    cost_value_start = cost_value_of_inv(p.pricer, p.target_currency, balance_start)
     market_value_start = market_value_of_inv(p.pricer, p.target_currency, balance_start, start_date - ONE_DAY)
-    unrealized_pnl_start = market_value_start - cost_value_start
+    unrealized_pnl_start = market_value_start - p.cost_at(start_date - ONE_DAY)
 
     # compute portfolio stats at end_date
     balance = p.balance_at(end_date)
@@ -35,7 +34,7 @@ def group_stats(p: FilteredPortfolio, start_date: datetime.date, end_date: datet
     # see https://github.com/andreasgerstmayr/fava-portfolio-returns/issues/53
     # sums 1 CORP {} + 2 CORP {} => 3 CORP
     units = balance.reduce(convert.get_units)
-    unrealized_pnl_end = market_value - cost_value
+    unrealized_pnl_end = market_value - p.cost_at(end_date)
 
     total_pnl = Decimal(TotalPNL().single(p, start_date, end_date))
     unrealized_pnl = unrealized_pnl_end - unrealized_pnl_start
