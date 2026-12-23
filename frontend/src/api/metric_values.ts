@@ -14,7 +14,8 @@ interface MetricValuesRequest {
 }
 
 export interface MetricValuesResponse {
-  series: Series;
+  // the value is null if the metric is not available, e.g. if there is no IRR
+  series: [string, number | null][];
 }
 
 export function useMetricValues(request: MetricValuesRequest): UseQueryResult<MetricValuesResponse> {

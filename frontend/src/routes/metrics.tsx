@@ -9,7 +9,7 @@ import { EChart } from "../components/EChart";
 import { useToolbarContext } from "../components/Header/ToolbarProvider";
 import { Loading } from "../components/Loading";
 import { MetricName, MetricSelection, useMetric } from "../components/MetricSelection";
-import { anyFormatter, useCurrencyFormatter, usePercentFormatter } from "../components/format";
+import { anyFormatter, NOT_AVAILABLE, useCurrencyFormatter, usePercentFormatter } from "../components/format";
 import { useSearchParam } from "../components/useSearchParam";
 import { RootRoute } from "./__root";
 
@@ -142,7 +142,7 @@ export function MetricHeatmapChart({ metric }: MetricHeatmapChartProps) {
     return <Alert severity="error">{error.message}</Alert>;
   }
 
-  const max = Math.max(...data.series.map(([label, val]) => (label.includes("-") ? Math.abs(val) : 0)));
+  const max = Math.max(...data.series.map(([label, val]) => (label.includes("-") ? Math.abs(val ?? 0) : 0)));
   const maxRounded = Math.round(max * 100) / 100;
   const monthFormatter = new Intl.DateTimeFormat(undefined, { month: "short" }).format;
   const option: EChartsOption = {
@@ -176,16 +176,26 @@ export function MetricHeatmapChart({ metric }: MetricHeatmapChartProps) {
       {
         type: "heatmap",
         data: data.series.map(([label, value]) => {
-          if (!label.includes("-")) {
-            return [t("Entire Year"), label, value];
-          }
-
           const [year, month] = label.split("-");
-          const monthLocale = monthFormatter(new Date(parseInt(year), parseInt(month) - 1, 1));
+          const column = month ? monthFormatter(new Date(parseInt(year), parseInt(month) - 1, 1)) : t("Entire Year");
+
+          if (value === null) {
+            // ECharts does not draw a cell without a value
+            return {
+              value: [column, year, 0],
+              visualMap: false,
+              itemStyle: { color: "transparent" },
+              label: { formatter: NOT_AVAILABLE, color: theme.palette.text.primary, fontSize: 16 },
+              tooltip: { valueFormatter: () => NOT_AVAILABLE },
+            };
+          }
+          if (!month) {
+            return [column, year, value];
+          }
 
           // workaround to display -0.0000001 as 0 instead of -0
           const valueRounded = Math.round((value + Number.EPSILON) * 10000) / 10000 + 0;
-          return [monthLocale, year, valueRounded];
+          return [column, year, valueRounded];
         }),
         label: {
           show: true,
@@ -255,8 +265,8 @@ export function MetricBarChart({ metric, interval }: MetricBarChartProps) {
         data: data.series,
         itemStyle: {
           color: (params) => {
-            const data = params.data as [string, number];
-            return data[1] >= 0 ? theme.pnl.profit : theme.pnl.loss;
+            const data = params.data as [string, number | null];
+            return (data[1] ?? 0) >= 0 ? theme.pnl.profit : theme.pnl.loss;
           },
         },
       },

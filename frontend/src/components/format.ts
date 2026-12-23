@@ -46,9 +46,17 @@ export function useCurrencyFormatter(currency: string, opts?: { integer: boolean
   }
 }
 
+// shown if a metric is not available, e.g. if there is no IRR
+export const NOT_AVAILABLE = "–";
+
 export function anyFormatter(formatter: (value: number) => string) {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  return (value: any) => (typeof value === "number" ? formatter(value) : String(value));
+  return (value: any) => {
+    if (value === null || value === undefined || Number.isNaN(value)) {
+      return NOT_AVAILABLE;
+    }
+    return typeof value === "number" ? formatter(value) : String(value);
+  };
 }
 
 export function timestampToDate(ts: number) {

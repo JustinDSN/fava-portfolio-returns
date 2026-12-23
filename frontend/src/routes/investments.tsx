@@ -5,7 +5,7 @@ import { useTranslation } from "react-i18next";
 import { z } from "zod";
 import { Investment, useInvestments } from "../api/investments";
 import { Dashboard, DashboardRow, Panel } from "../components/Dashboard";
-import { useNumberFormatter, usePercentFormatter } from "../components/format";
+import { NOT_AVAILABLE, useNumberFormatter, usePercentFormatter } from "../components/format";
 import { useToolbarContext } from "../components/Header/ToolbarProvider";
 import { Loading } from "../components/Loading";
 import { useMetrics } from "../components/MetricSelection";
@@ -174,8 +174,8 @@ export function InvestmentsTable({ groupBy, includeLiquidated, setIncludeLiquida
       headerAlign: "center",
       align: "right",
       minWidth: 80,
-      valueFormatter: (_value, row) => fixedPercentFormatter(row.irr),
-      cellClassName: ({ row }) => (row.irr >= 0 ? "positive" : "negative"),
+      valueFormatter: (_value, row) => (row.irr === null ? NOT_AVAILABLE : fixedPercentFormatter(row.irr)),
+      cellClassName: ({ row }) => (row.irr === null ? "" : row.irr >= 0 ? "positive" : "negative"),
     },
     {
       field: "mdm",

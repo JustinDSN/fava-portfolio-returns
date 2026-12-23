@@ -18,7 +18,7 @@ export interface Investment {
   totalPnl: number;
   realizedPnl: number;
   unrealizedPnl: number;
-  irr: number;
+  irr: number | null;
   mdm: number;
   twr: number;
   mdd: number;
