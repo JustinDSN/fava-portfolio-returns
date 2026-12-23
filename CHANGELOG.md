@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+* Transactions which belong to several investments are split between them, instead of counting the full amount for each investment. The rules are documented in `core/shared_transactions.py`.
+* `match_accounts`: if several investments use the same match account, its amount is split between those which have units in the transaction, or else in proportion to the value of their holdings. Before, each investment got the full amount.
+
 ## v2.8.0 (2026-12-05)
 * Implement custom JSON serialization, bump Fava to 1.31 [#202](https://github.com/andreasgerstmayr/fava-portfolio-returns/pull/202) ([@andreasgerstmayr](https://github.com/andreasgerstmayr))
 * fix: return plain floats from IRR and Modified Dietz metrics [#201](https://github.com/andreasgerstmayr/fava-portfolio-returns/pull/201) ([@Boelensman1](https://github.com/Boelensman1))

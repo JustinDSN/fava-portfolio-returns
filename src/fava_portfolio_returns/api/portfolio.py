@@ -8,9 +8,9 @@ from beancount.core.inventory import Inventory
 from beancount.core.number import ZERO
 
 from fava_portfolio_returns._vendor.beangrow.investments import AccountData
+from fava_portfolio_returns._vendor.beangrow.investments import CashFlow
 from fava_portfolio_returns._vendor.beangrow.investments import Cat
 from fava_portfolio_returns._vendor.beangrow.investments import Currency
-from fava_portfolio_returns._vendor.beangrow.investments import produce_cash_flows_general
 from fava_portfolio_returns.core.portfolio import FilteredPortfolio
 from fava_portfolio_returns.core.utils import cost_value_of_inv
 from fava_portfolio_returns.core.utils import get_prices
@@ -117,6 +117,10 @@ def portfolio_values(
         # This can only happen if entry_dates is empty.
         return []
 
+    cash_flows_by_date: dict[datetime.date, list[CashFlow]] = defaultdict(list)
+    for flow in p.cash_flows():
+        cash_flows_by_date[flow.date].append(flow)
+
     # Iterate computing the balance.
     values: list[PortfolioValue] = []
     balance = Inventory()
@@ -129,10 +133,10 @@ def portfolio_values(
             for posting in entry.postings:
                 if posting.meta and posting.meta["category"] is Cat.ASSET:
                     balance.add_position(posting)
-            for flow in produce_cash_flows_general(entry, ""):
-                # Convert flow amount to the target_currency at the date of the flow
-                cash_amount_converted = p.pricer.convert_amount(flow.amount, p.target_currency, date)
-                cf_balance_converted += cash_amount_converted.number or Decimal(0.0)
+        for flow in cash_flows_by_date[date]:
+            # Convert flow amount to the target_currency at the date of the flow
+            cash_amount_converted = p.pricer.convert_amount(flow.amount, p.target_currency, date)
+            cf_balance_converted += cash_amount_converted.number or Decimal(0.0)
 
         if date >= first_date:
             # Clamp start_date in case we cut off data at the beginning.

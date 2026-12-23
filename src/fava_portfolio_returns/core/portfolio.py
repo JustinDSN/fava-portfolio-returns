@@ -25,6 +25,7 @@ from fava_portfolio_returns._vendor.beangrow.investments import Cat
 from fava_portfolio_returns._vendor.beangrow.investments import Currency
 from fava_portfolio_returns._vendor.beangrow.investments import extract
 from fava_portfolio_returns.core.pricer import Pricer
+from fava_portfolio_returns.core.shared_transactions import split_shared_transactions
 from fava_portfolio_returns.core.utils import inv_to_currency
 
 InvestmentId: TypeAlias = str
@@ -91,9 +92,10 @@ class Portfolio:
             self.beangrow_cfg = read_config_from_string(beangrow_config, [], list(accounts))
 
         beangrow_debug_dir_str = str(beangrow_debug_dir) if beangrow_debug_dir else ""
-        self.account_data_map = extract(
+        account_data_map = extract(
             entries, dcontext, self.beangrow_cfg, entries[-1].date, False, beangrow_debug_dir_str
         )
+        self.account_data_map = split_shared_transactions(account_data_map, entries, self.beangrow_cfg, price_map)
 
         commodities = [e for e in entries if isinstance(e, Commodity)]
         self.investments_config = build_investments_config(self.beangrow_cfg, self.account_data_map, commodities)
