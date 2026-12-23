@@ -23,6 +23,7 @@ import os
 import re
 import sys
 import typing
+from decimal import Decimal
 
 import pandas
 
@@ -167,13 +168,85 @@ def get_description(signature):
     return description
 
 
+def is_moved(entry: data.Directive, posting: data.Posting) -> bool:
+    """Return true if the units of a lot arrive in another account or lot at the same cost."""
+    if any(other.cost is not None and other.cost.number == posting.cost.number and
+           other.units == -posting.units
+           for other in entry.postings):
+        return True
+    # The units can also arrive in several lots. If the total cost changes, a gain was
+    # realized (e.g. a taxable conversion), and it is a sale.
+    lots = [other for other in entry.postings
+            if other.cost is not None and other.units.currency == posting.units.currency]
+    return (sum(lot.units.number for lot in lots) == 0 and
+            sum(convert.get_weight(lot).number for lot in lots) == 0)
+
+
+def get_sale_value(entry: data.Directive, posting: data.Posting) -> Amount:
+    """Return units x price if the posting sells units (or covers a short), else its weight."""
+    if (posting.cost is None or posting.price is None or
+            (posting.units.number > 0 and posting.cost.date == entry.date) or
+            is_moved(entry, posting)):
+        return convert.get_weight(posting)
+    return Amount(posting.units.number * posting.price.number, posting.price.currency)
+
+
+def get_values(entry: data.Directive, income_accounts: Set[Account]) -> List[Amount]:
+    """Return what each posting is worth: units sold are worth their sale price.
+
+    A price can also be a note on units which are exchanged or transferred at cost. The
+    income postings tell the difference:
+
+    * If units are sold for cash only, and there is a gain or loss, it is a sale.
+    * If other units are received, compare what is left without the income postings. A sale
+      balances at sale prices, up to fees which are part of the gain. An exchange at cost
+      balances at cost, except for other income. Use the values which leave less."""
+    at_cost = [convert.get_weight(posting) for posting in entry.postings]
+    at_sale = [get_sale_value(entry, posting) for posting in entry.postings]
+    receives_units = any(
+        posting.cost is not None and posting.units.number > 0 and value == weight and
+        not is_moved(entry, posting)
+        for posting, value, weight in zip(entry.postings, at_sale, at_cost))
+
+    def remainders(values: List[Amount]) -> Dict[Currency, Decimal]:
+        remainder = collections.defaultdict(Decimal)
+        for posting, value in zip(entry.postings, values):
+            if posting.account not in income_accounts:
+                remainder[value.currency] += value.number
+        return remainder
+
+    # The rounding of an amount in cents. For a currency with a high value (e.g. BTC), this
+    # can hide a small gain.
+    tolerance = Decimal("0.005")
+    at_cost_left, at_sale_left = remainders(at_cost), remainders(at_sale)
+
+    def is_sale(currency: Currency) -> bool:
+        cost_left, sale_left = abs(at_cost_left[currency]), abs(at_sale_left[currency])
+        # If gains and losses cancel out, a sale balances both ways.
+        return (sale_left <= tolerance or sale_left < cost_left or
+                (cost_left > tolerance and not receives_units))
+
+    values = []
+    for posting, cost, sale in zip(entry.postings, at_cost, at_sale):
+        if is_sale(sale.currency):
+            values.append(sale)
+            continue
+        if sale != cost and abs(at_cost_left[cost.currency]) > tolerance:
+            logging.warning("%s '%s': cannot tell if %s was sold for its price, using its cost",
+                            entry.date, entry.narration, posting.units.currency)
+        values.append(cost)
+    return values
+
+
 def produce_cash_flows_general(entry: data.Directive,
                                account: Account) -> List[CashFlow]:
     """Produce cash flows using a generalized rule."""
     has_dividend = any(posting.meta["category"] == Cat.DIVIDEND
                        for posting in entry.postings)
+    values = get_values(entry, {posting.account for posting in entry.postings
+                                if posting.meta["category"] == Cat.INCOME})
     flows = []
-    for posting in entry.postings:
+    for posting, value in zip(entry.postings, values):
         category = posting.meta["category"]
         if category == Cat.CASH:
             assert not posting.cost
@@ -184,7 +257,7 @@ def produce_cash_flows_general(entry: data.Directive,
 
         elif category == Cat.OTHERASSET:
             # If the account deposits other assets, count this as an outflow.
-            cf = CashFlow(entry.date, convert.get_weight(posting), False,
+            cf = CashFlow(entry.date, value, False,
                           "other", account, entry)
             posting.meta["flow"] = cf
             flows.append(cf)
@@ -346,9 +419,9 @@ def _handle_cash(entry: data.Directive, account: Account,
 def handle_stock_exchange(entry: data.Directive, account: Account) -> List[CashFlow]:
     """This is for a stock exchange, similar to the issuance of GOOG from GOOGL."""
     flows = []
-    for posting in entry.postings:
+    for posting, value in zip(entry.postings, get_values(entry, set())):
         if posting.meta["category"] == Cat.OTHERASSET:
-            cf = CashFlow(entry.date, convert.get_weight(posting), False,
+            cf = CashFlow(entry.date, value, False,
                           "other", account, entry)
             posting.meta["flow"] = cf
             flows.append(cf)
