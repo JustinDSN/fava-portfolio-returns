@@ -1,0 +1,136 @@
+# https://github.com/beancount/beangrow/pull/52, by carposio
+# (indentation of test_compute_irr_issue_14 corrected)
+
+diff --git a/src/fava_portfolio_returns/_vendor/beangrow/returns.py b/src/fava_portfolio_returns/_vendor/beangrow/returns.py
+index 7649f62..d8469ba 100644
+--- a/src/fava_portfolio_returns/_vendor/beangrow/returns.py
++++ b/src/fava_portfolio_returns/_vendor/beangrow/returns.py
+@@ -17,7 +17,7 @@ from beancount.core.amount import Amount
+ from beancount.core.inventory import Inventory
+ from beancount.core.number import ZERO
+ from beancount.core.position import Position
+-from scipy.optimize import fsolve
++from scipy.optimize import brentq, fsolve
+ 
+ from beangrow.investments import AccountData, CashFlow, Cat, compute_balance_at
+ 
+@@ -207,10 +207,59 @@ def compute_irr(
+     estimated_irr = 0.2 * np.sign(np.sum(cash_flows))
+ 
+     # Solve for the root of the NPV equation.
+-    irr, *_ = fsolve(
++    irr, _, ier, _ = fsolve(
+         net_present_value, x0=estimated_irr, args=(cash_flows, years), full_output=True
+     )
+-    return np.maximum(irr.item(), -1)
++    irr = irr.item()
++
++    # fsolve can fail or "converge" to r -> -1 for high returns over long
++    # periods: with years measured back from the end date, the NPV vanishes as
++    # r -> -1 for any cash flows. Only accept the result if it is a root of the
++    # NPV measured from the first flow (same roots, no vanishing asymptote);
++    # otherwise bracket a sign change and solve with brentq.
++    if len(cash_flows) == 0:
++        return max(irr, -1)
++    scale = max(float(np.sum(np.abs(cash_flows))), 1.0)
++    npv_at_irr = _npv_from_first_flow(irr, cash_flows, years)
++    if ier == 1 and irr > -0.9999 and abs(npv_at_irr) <= 1e-6 * scale:
++        return irr
++    root = _bracketed_irr(cash_flows, years)
++    if root is not None:
++        return root
++    return max(irr, -1)
++
++
++def _npv_from_first_flow(r: float, cash_flows: Array, years: Array) -> float:
++    """NPV with time measured from the first flow.
++
++    This is the end-date NPV times a positive factor, so it has the same roots,
++    but it does not vanish as r -> -1 and keeps the exponents small.
++    """
++    t = years - years.min()
++    with np.errstate(over="ignore", divide="ignore", invalid="ignore"):
++        return float(np.sum(cash_flows / (1.0 + r) ** t))
++
++
++def _bracketed_irr(cash_flows: Array, years: Array) -> Optional[float]:
++    """Find the IRR closest to 0 by bracketing sign changes of the NPV."""
++
++    def npv(r: float) -> float:
++        return _npv_from_first_flow(r, cash_flows, years)
++
++    grid = [-0.9999, -0.999, -0.99, -0.9, -0.75, -0.5, -0.25, 0.0, 0.25, 0.5, 1.0,
++            2.0, 5.0, 10.0, 100.0, 1e3, 1e4, 1e6, 1e9, 1e12]
++    values = [npv(r) for r in grid]
++    roots = []
++    for (a, fa), (b, fb) in zip(zip(grid, values), zip(grid[1:], values[1:])):
++        if not (np.isfinite(fa) and np.isfinite(fb)):
++            continue
++        if fa == 0.0:
++            roots.append(a)
++        elif fa * fb < 0:
++            roots.append(brentq(npv, a, b, xtol=1e-12, maxiter=200))
++    if not roots:
++        return None
++    return min(roots, key=abs)
+ 
+ 
+ class Returns(typing.NamedTuple):
+diff --git a/src/fava_portfolio_returns/_vendor/beangrow/returns_test.py b/src/fava_portfolio_returns/_vendor/beangrow/returns_test.py
+index 5dde6c2..ac4aa87 100644
+--- a/src/fava_portfolio_returns/_vendor/beangrow/returns_test.py
++++ b/src/fava_portfolio_returns/_vendor/beangrow/returns_test.py
+@@ -129,3 +129,53 @@ class ReturnsTest(unittest.TestCase):
+         # 206*(1+x)^(2/365) + 103*(1+x)^(2/365) + 104*(1+x)^(1/365) = 416
+         irr = compute_irr(cash_flows, pricer, "USD", datetime.date(2021, 1, 1))
+         assert irr == approx(3.530, abs=0.001)
++
++    def test_compute_irr_high_return_long_after_last_flow(self):
++        # fsolve did not find the IRR for high returns when the end date is
++        # long after the last cash flow, and -100% was returned.
++        pricer = Pricer(prices.build_price_map([]))
++        cash_flows = [
++            CashFlow(datetime.date(2020, 1, 1), Amount(D("-100"), "USD"), False, "cash", "Assets:CORP", None),
++            CashFlow(datetime.date(2021, 7, 1), Amount(D("1000"), "USD"), False, "cash", "Assets:CORP", None),
++        ]
++
++        # 100 USD invested for 547 days = 1000 USD
++        # 100*(1+x)^(547/365) = 1000
++        expected = 10 ** (365 / 547) - 1
++        for end_date in [datetime.date(2021, 7, 2), datetime.date(2023, 12, 31), datetime.date(2026, 12, 31)]:
++            irr = compute_irr(cash_flows, pricer, "USD", end_date)
++            assert irr == approx(expected, abs=0.001)
++
++    def test_compute_irr_issue_14(self):
++        # https://github.com/beancount/beangrow/issues/14
++        pricer = Pricer(prices.build_price_map([]))
++        cash_flows = [
++            CashFlow(datetime.date(2019, 3, 18), Amount(D("-9937.50"), "USD"), False, "cash", "Assets:AAA", None),
++            CashFlow(datetime.date(2019, 3, 20), Amount(D("10487.27"), "USD"), False, "cash", "Assets:AAA", None),
++        ]
++        expected = (10487.27 / 9937.50) ** (365 / 2) - 1
++        for end_date in [datetime.date(2019, 3, 21), datetime.date(2019, 12, 31), datetime.date(2021, 9, 19)]:
++            assert compute_irr(cash_flows, pricer, "USD", end_date) == approx(expected, rel=1e-6)
++
++    def test_compute_irr_issue_50(self):
++        # https://github.com/beancount/beangrow/issues/50
++        pricer = Pricer(prices.build_price_map([]))
++        value = D("1.21350534") * D("111.517886352539060000")
++        cash_flows = [
++            CashFlow(datetime.date(2025, 10, 23), Amount(D("-199.98"), "USD"), False, "cash", "Assets:SOL", None),
++            CashFlow(datetime.date(2025, 12, 15), Amount(value, "USD"), False, "cash", "Assets:SOL", None),
++        ]
++        expected = (float(value) / 199.98) ** (365 / 53) - 1
++        assert compute_irr(cash_flows, pricer, "USD", datetime.date(2025, 12, 15)) == approx(expected, abs=1e-6)
++
++    def test_compute_irr_issue_51(self):
++        # https://github.com/beancount/beangrow/issues/51
++        pricer = Pricer(prices.build_price_map([]))
++        cash_flows = [
++            CashFlow(datetime.date(2020, 5, 20), Amount(D("-72.00"), "USD"), False, "cash", "Assets:ACME", None),
++            CashFlow(datetime.date(2020, 11, 1), Amount(D("99.00"), "USD"), False, "cash", "Assets:ACME", None),
++        ]
++        expected = (99 / 72) ** (365 / 165) - 1
++        for days in range(300, 755, 5):
++            end_date = datetime.date(2020, 11, 1) + datetime.timedelta(days=days)
++            assert compute_irr(cash_flows, pricer, "USD", end_date) == approx(expected, abs=0.0001)
